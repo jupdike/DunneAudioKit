@@ -27,15 +27,32 @@ namespace DunneCore
         this->sampleRate = sampleRate;
         this->sampleCount = sampleCount;
         this->channelCount = channelCount;
-        if (samples) delete[] samples;
-        samples = new float[channelCount * sampleCount];
+        // Own a fresh array via shared_ptr with an array deleter (C++14-compatible).
+        sampleHolder = std::shared_ptr<float>(new float[channelCount * sampleCount],
+                                              std::default_delete<float[]>());
+        samples = sampleHolder.get();
         loopStartPoint = startPoint = 0.0f;
         loopEndPoint = endPoint = (float)(sampleCount - 1);
     }
-    
+
+    void SampleBuffer::setShared(std::shared_ptr<float> data, float sampleRate, int channelCount, int sampleCount)
+    {
+        this->sampleRate = sampleRate;
+        this->sampleCount = sampleCount;
+        this->channelCount = channelCount;
+        // Reference the shared array; no allocation, no copy. The shared_ptr keeps the data
+        // alive for as long as this buffer (or the cache, or any other buffer) needs it.
+        sampleHolder = data;
+        samples = data.get();
+        loopStartPoint = startPoint = 0.0f;
+        loopEndPoint = endPoint = (float)(sampleCount - 1);
+    }
+
     void SampleBuffer::deinit()
     {
-        if (samples) delete[] samples;
+        // Drop our reference; the array is freed only when the last owner (cache + all
+        // buffers referencing it) is gone.
+        sampleHolder.reset();
         samples = 0;
     }
     

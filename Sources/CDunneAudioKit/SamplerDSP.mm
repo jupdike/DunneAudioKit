@@ -3,6 +3,10 @@
 #import "SamplerDSP.h"
 #include "wavpack.h"
 #include <math.h>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
 
 #import "DSPBase.h"
 #include "DunneCore/Sampler/CoreSampler.h"
@@ -50,6 +54,106 @@ void akCoreSamplerLoadCompressedFile(CoreSamplerRef pSampler, SampleFileDescript
 
     pSampler->loadSampleData(sdd);
     delete[] sdd.data;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Path-keyed decode cache: each .wv is WavPack-decoded and de-interleaved to planar layout
+// exactly ONCE, then shared (refcounted) across every CoreSampler that references it. Loading
+// the same file again is a cache hit — no disk read, no decode, no extra copy in RAM.
+// The cache is touched only on the (background) loader thread; the audio thread never sees it.
+// ---------------------------------------------------------------------------------------------
+namespace {
+    struct CachedSample {
+        std::shared_ptr<float> data;   // planar [L0..Ln-1][R0..Rn-1]
+        int sampleCount = 0;
+        int channelCount = 0;
+        float sampleRate = 0.0f;
+    };
+    std::mutex sSampleCacheMutex;
+    std::unordered_map<std::string, CachedSample> sSampleCache;
+}
+
+void akCoreSamplerLoadCachedCompressedFile(CoreSamplerRef pSampler, SampleFileDescriptor *pSFD) {
+    std::string key(pSFD->path);
+
+    CachedSample cached;
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lock(sSampleCacheMutex);
+        auto it = sSampleCache.find(key);
+        if (it != sSampleCache.end()) { cached = it->second; found = true; }
+    }
+
+    if (!found) {
+        char errMsg[100];
+        WavpackContext *wpc = WavpackOpenFileInput(pSFD->path, errMsg, OPEN_2CH_MAX, 0);
+        if (wpc == 0) {
+            printf("Wavpack error loading %s: %s\n", pSFD->path, errMsg);
+            return;
+        }
+
+        float sampleRate = (float)WavpackGetSampleRate(wpc);
+        int channelCount = WavpackGetReducedChannels(wpc);
+        int sampleCount = WavpackGetNumSamples(wpc);
+
+        // Decode into an interleaved temp (WavPack yields int32, converted to float in place).
+        float *interleaved = new float[channelCount * sampleCount];
+        int mode = WavpackGetMode(wpc);
+        WavpackUnpackSamples(wpc, (int32_t*)interleaved, sampleCount);
+        if ((mode & MODE_FLOAT) == 0) {
+            int bps = WavpackGetBitsPerSample(wpc);
+            float scale = 1.0f / (1 << (bps - 1));
+            float *pf = interleaved;
+            int32_t *pi = (int32_t*)pf;
+            for (int i = 0; i < (sampleCount * channelCount); i++)
+                *pf++ = scale * *pi++;
+        }
+        WavpackCloseFile(wpc);
+
+        // De-interleave ONCE into the planar layout the render thread reads via SampleBuffer::interp.
+        std::shared_ptr<float> planar(new float[channelCount * sampleCount], std::default_delete<float[]>());
+        float *dst = planar.get();
+        if (channelCount > 1) {
+            float *src = interleaved;
+            for (int i = 0; i < sampleCount; i++) {
+                dst[i] = *src++;                 // left
+                dst[sampleCount + i] = *src++;   // right
+            }
+        } else {
+            for (int i = 0; i < sampleCount; i++) dst[i] = interleaved[i];
+        }
+        delete[] interleaved;
+
+        cached.data = planar;
+        cached.sampleCount = sampleCount;
+        cached.channelCount = channelCount;
+        cached.sampleRate = sampleRate;
+
+        {
+            std::lock_guard<std::mutex> lock(sSampleCacheMutex);
+            sSampleCache[key] = cached;
+        }
+        printf("[SampleCache] decoded (miss): %s\n", pSFD->path);
+    }
+
+    SampleDataDescriptor sdd;
+    sdd.sampleDescriptor = pSFD->sampleDescriptor;
+    sdd.sampleRate = cached.sampleRate;
+    sdd.channelCount = cached.channelCount;
+    sdd.sampleCount = cached.sampleCount;
+    sdd.isInterleaved = false;          // already planar
+    sdd.data = cached.data.get();       // unused by the shared path; set for completeness
+    pSampler->loadSharedSampleData(sdd, cached.data);
+}
+
+void akSampleCacheClear(void) {
+    std::lock_guard<std::mutex> lock(sSampleCacheMutex);
+    sSampleCache.clear();
+}
+
+void akSampleCacheRemove(const char *path) {
+    std::lock_guard<std::mutex> lock(sSampleCacheMutex);
+    sSampleCache.erase(std::string(path));
 }
 
 void akCoreSamplerSetNoteFrequency(CoreSamplerRef pSampler, int noteNumber, float noteFrequency) {

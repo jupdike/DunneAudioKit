@@ -112,36 +112,20 @@ void CoreSampler::unloadAllSamples()
         data->keyMap[i].clear();
 }
 
-void CoreSampler::loadSampleData(SampleDataDescriptor& sdd)
+// Apply note/frequency and (start/end/loop)-point metadata after the buffer's sample array is
+// in place. Identical for both the copy path and the shared/cached path.
+static void finishMappedBuffer(DunneCore::KeyMappedSampleBuffer *pBuf, SampleDataDescriptor& sdd)
 {
-    DunneCore::KeyMappedSampleBuffer *pBuf = new DunneCore::KeyMappedSampleBuffer();
-    pBuf->minimumNoteNumber = sdd.sampleDescriptor.minimumNoteNumber;
-    pBuf->maximumNoteNumber = sdd.sampleDescriptor.maximumNoteNumber;
-    pBuf->minimumVelocity = sdd.sampleDescriptor.minimumVelocity;
-    pBuf->maximumVelocity = sdd.sampleDescriptor.maximumVelocity;
-    data->sampleBufferList.push_back(pBuf);
-    
-    pBuf->init(sdd.sampleRate, sdd.channelCount, sdd.sampleCount);
-    float *pData = sdd.data;
-    if (sdd.isInterleaved) for (int i=0; i < sdd.sampleCount; i++)
-    {
-        pBuf->setData(i, *pData++);
-        if (sdd.channelCount > 1) pBuf->setData(sdd.sampleCount + i, *pData++);
-    }
-    else for (int i=0; i < sdd.channelCount * sdd.sampleCount; i++)
-    {
-        pBuf->setData(i, *pData++);
-    }
     pBuf->noteNumber = sdd.sampleDescriptor.noteNumber;
     pBuf->noteFrequency = sdd.sampleDescriptor.noteFrequency;
-    
+
     // Handle rare case where loopEndPoint is 0 (due to being uninitialized)
     if (sdd.sampleDescriptor.loopEndPoint == 0.0f)
         sdd.sampleDescriptor.loopEndPoint = float(sdd.sampleCount - 1);
 
     if (sdd.sampleDescriptor.startPoint > 0.0f) pBuf->startPoint = sdd.sampleDescriptor.startPoint;
     if (sdd.sampleDescriptor.endPoint > 0.0f)   pBuf->endPoint = sdd.sampleDescriptor.endPoint;
-    
+
     pBuf->isLooping = sdd.sampleDescriptor.isLooping;
     if (pBuf->isLooping)
     {
@@ -156,6 +140,48 @@ void CoreSampler::loadSampleData(SampleDataDescriptor& sdd)
         if (pBuf->loopStartPoint < pBuf->startPoint) pBuf->loopStartPoint = pBuf->startPoint;
         if (pBuf->loopEndPoint > pBuf->endPoint) pBuf->loopEndPoint = pBuf->endPoint;
     }
+}
+
+// Allocate a new KeyMappedSampleBuffer, set its note/velocity mapping ranges, and add it to
+// the owning list. (InternalData is a public nested type, so this file-static helper can name it.)
+static DunneCore::KeyMappedSampleBuffer *addMappedBuffer(CoreSampler::InternalData *data, SampleDataDescriptor& sdd)
+{
+    DunneCore::KeyMappedSampleBuffer *pBuf = new DunneCore::KeyMappedSampleBuffer();
+    pBuf->minimumNoteNumber = sdd.sampleDescriptor.minimumNoteNumber;
+    pBuf->maximumNoteNumber = sdd.sampleDescriptor.maximumNoteNumber;
+    pBuf->minimumVelocity = sdd.sampleDescriptor.minimumVelocity;
+    pBuf->maximumVelocity = sdd.sampleDescriptor.maximumVelocity;
+    data->sampleBufferList.push_back(pBuf);
+    return pBuf;
+}
+
+void CoreSampler::loadSampleData(SampleDataDescriptor& sdd)
+{
+    DunneCore::KeyMappedSampleBuffer *pBuf = addMappedBuffer(data.get(), sdd);
+
+    // Allocate an owned array and copy (de-interleaving stereo into planar L.. R.. layout).
+    pBuf->init(sdd.sampleRate, sdd.channelCount, sdd.sampleCount);
+    float *pData = sdd.data;
+    if (sdd.isInterleaved) for (int i=0; i < sdd.sampleCount; i++)
+    {
+        pBuf->setData(i, *pData++);
+        if (sdd.channelCount > 1) pBuf->setData(sdd.sampleCount + i, *pData++);
+    }
+    else for (int i=0; i < sdd.channelCount * sdd.sampleCount; i++)
+    {
+        pBuf->setData(i, *pData++);
+    }
+
+    finishMappedBuffer(pBuf, sdd);
+}
+
+// Like loadSampleData, but references an already-decoded, planar shared array WITHOUT copying
+// it. `shared` must already be in the planar [L0..Ln-1][R0..Rn-1] layout the render thread reads.
+void CoreSampler::loadSharedSampleData(SampleDataDescriptor& sdd, std::shared_ptr<float> shared)
+{
+    DunneCore::KeyMappedSampleBuffer *pBuf = addMappedBuffer(data.get(), sdd);
+    pBuf->setShared(shared, sdd.sampleRate, sdd.channelCount, sdd.sampleCount);
+    finishMappedBuffer(pBuf, sdd);
 }
 
 DunneCore::KeyMappedSampleBuffer *CoreSampler::lookupSample(unsigned noteNumber, unsigned velocity)

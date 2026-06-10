@@ -1,15 +1,23 @@
 // Copyright AudioKit. All Rights Reserved.
 
 #pragma once
+#include <memory>
+
 namespace DunneCore
 {
 
     // SampleBuffer represents an array of sample data, which can be addressed with a real-valued
     // "index" via linear interpolation.
-    
+
     struct SampleBuffer
     {
+        // Raw, non-owning view used on the audio/render thread. Always points at
+        // sampleHolder.get() while sampleHolder is set (or null).
         float *samples;
+        // Owns the decoded float array. A shared_ptr (with an array deleter, so this compiles
+        // under C++14) lets multiple SampleBuffers — and a path-keyed decode cache — reference
+        // the SAME decoded array, so a sample loaded once is never copied or decoded again.
+        std::shared_ptr<float> sampleHolder;
         float sampleRate;
         int channelCount;
         int sampleCount;
@@ -17,13 +25,16 @@ namespace DunneCore
         bool isLooping;
         float loopStartPoint, loopEndPoint;
         float noteFrequency;
-        
+
         SampleBuffer();
         ~SampleBuffer();
-        
+
+        // Allocate an owned array and fill it via setData() (used by the uncompressed path).
         void init(float sampleRate, int channelCount, int sampleCount);
+        // Reference an already-decoded, shared array WITHOUT copying it (used by the cache path).
+        void setShared(std::shared_ptr<float> data, float sampleRate, int channelCount, int sampleCount);
         void deinit();
-        
+
         void setData(unsigned index, float data);
         
         // Use double for the real-valued index, because oscillators will need the extra precision.

@@ -37,6 +37,10 @@ public:
     /// call to load samples
     void loadSampleData(SampleDataDescriptor& sdd);
 
+    /// like loadSampleData, but references an already-decoded planar shared array without
+    /// copying it (used by the path-keyed decode cache so a sample is decoded only once)
+    void loadSharedSampleData(SampleDataDescriptor& sdd, std::shared_ptr<float> shared);
+
     /// call to unload samples, freeing memory
     void unloadAllSamples();
     

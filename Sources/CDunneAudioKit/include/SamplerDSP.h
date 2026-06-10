@@ -60,6 +60,13 @@ void akSamplerUpdateCoreSampler(DSPRef pDSP, CoreSamplerRef pSampler);
 CoreSamplerRef akCoreSamplerCreate(void);
 void akCoreSamplerLoadData(CoreSamplerRef pSampler, SampleDataDescriptor *pSDD);
 void akCoreSamplerLoadCompressedFile(CoreSamplerRef pSampler, SampleFileDescriptor *pSFD);
+/// Like akCoreSamplerLoadCompressedFile, but decodes each path only once and shares the decoded
+/// (planar) data across samplers via a path-keyed cache. Reuse skips the disk read and decode.
+void akCoreSamplerLoadCachedCompressedFile(CoreSamplerRef pSampler, SampleFileDescriptor *pSFD);
+/// Drop all cached decoded samples (frees those not still referenced by a live sampler).
+void akSampleCacheClear(void);
+/// Drop one cached decoded sample by file path.
+void akSampleCacheRemove(const char *path);
 void akCoreSamplerSetNoteFrequency(CoreSamplerRef pSampler, int noteNumber, float noteFrequency);
 void akCoreSamplerBuildSimpleKeyMap(CoreSamplerRef pSampler);
 void akCoreSamplerBuildKeyMap(CoreSamplerRef pSampler);
