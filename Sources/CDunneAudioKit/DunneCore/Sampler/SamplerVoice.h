@@ -5,6 +5,7 @@
 
 #include "SampleBuffer.h"
 #include "SampleOscillator.h"
+#include "SampleStream.h"
 #include "ADSREnvelope.h"
 #include "AHDSHREnvelope.h"
 #include "FunctionTable.h"
@@ -25,6 +26,9 @@ namespace DunneCore
 
         /// a pointer to the sample buffer for that oscillator
         SampleBuffer *sampleBuffer;
+
+        /// ring buffer for streamed samples; null if the sampler has none
+        VoiceStream *stream;
 
         /// two filters (left/right)
         ResonantLowPassFilter leftFilter, rightFilter;
@@ -75,7 +79,7 @@ namespace DunneCore
         /// true if filter should be used
         bool isFilterEnabled;
         
-        SamplerVoice() : noteNumber(-1) {}
+        SamplerVoice() : stream(nullptr), noteNumber(-1) {}
 
         void init(double sampleRate);
 
@@ -111,6 +115,8 @@ namespace DunneCore
 
     private:
         bool hasStartedVoiceLFO;
+        void beginStream();
+        bool getStreamedSamples(int sampleCount, float *leftOutput, float *rightOutput);
         void restartVoiceLFOIfNeeded();
     };
 

@@ -16,6 +16,7 @@
 namespace DunneCore {
     struct SamplerVoice;
     struct KeyMappedSampleBuffer;
+    struct StreamSource;
 }
 
 class CoreSampler
@@ -40,6 +41,10 @@ public:
     /// like loadSampleData, but references an already-decoded planar shared array without
     /// copying it (used by the path-keyed decode cache so a sample is decoded only once)
     void loadSharedSampleData(SampleDataDescriptor& sdd, std::shared_ptr<float> shared);
+
+    /// like loadSampleData, but the sample stays compressed and is decoded during playback on a
+    /// background thread. Loops and start offsets are not supported: use the loaders above.
+    void loadStreamedSampleData(SampleDataDescriptor& sdd, std::shared_ptr<const DunneCore::StreamSource> source);
 
     /// call to unload samples, freeing memory
     void unloadAllSamples();

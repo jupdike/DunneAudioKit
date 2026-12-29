@@ -1,6 +1,7 @@
 // Copyright AudioKit. All Rights Reserved.
 
 #include "SampleBuffer.h"
+#include "SampleStream.h"
 
 namespace DunneCore
 {
@@ -48,11 +49,24 @@ namespace DunneCore
         loopEndPoint = endPoint = (float)(sampleCount - 1);
     }
 
+    void SampleBuffer::setStream(std::shared_ptr<const StreamSource> source)
+    {
+        sampleHolder.reset();
+        samples = 0;
+        stream = source;
+        sampleRate = source->sampleRate;
+        sampleCount = source->sampleCount;
+        channelCount = source->channelCount;
+        loopStartPoint = startPoint = 0.0f;
+        loopEndPoint = endPoint = (float)(sampleCount - 1);
+    }
+
     void SampleBuffer::deinit()
     {
         // Drop our reference; the array is freed only when the last owner (cache + all
         // buffers referencing it) is gone.
         sampleHolder.reset();
+        stream.reset();
         samples = 0;
     }
     

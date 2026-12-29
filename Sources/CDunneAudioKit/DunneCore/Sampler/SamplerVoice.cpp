@@ -29,6 +29,7 @@ namespace DunneCore
         oscillator.increment = (buffer->sampleRate / sampleRate) * (frequency / buffer->noteFrequency);
         oscillator.multiplier = 1.0;
         oscillator.isLooping = buffer->isLooping;
+        beginStream();
         
         noteVolume = volume;
         ampEnvelope.start();
@@ -128,6 +129,7 @@ namespace DunneCore
     void SamplerVoice::stop()
     {
         noteNumber = -1;
+        if (stream) stream->end();
         ampEnvelope.reset();
         volumeRamper.init(0.0f);
         filterEnvelope.reset();
@@ -156,6 +158,7 @@ namespace DunneCore
                 oscillator.increment = (sampleBuffer->sampleRate / samplingRate) * (noteFrequency / sampleBuffer->noteFrequency);
                 oscillator.indexPoint = sampleBuffer->startPoint;
                 oscillator.isLooping = sampleBuffer->isLooping;
+                beginStream();
             }
         }
         else
@@ -209,8 +212,34 @@ namespace DunneCore
         return false;
     }
     
+    void SamplerVoice::beginStream()
+    {
+        if (!stream) return;
+        if (sampleBuffer->stream) stream->begin(sampleBuffer->stream.get());
+        else stream->end();
+    }
+
+    // As getSamples, for samples decoded during playback. Streamed samples never loop.
+    bool SamplerVoice::getStreamedSamples(int sampleCount, float *leftOutput, float *rightOutput)
+    {
+        for (int i=0; i < sampleCount; i++)
+        {
+            float gain = tempGain * volumeRamper.getNextValue();
+            if (oscillator.indexPoint > sampleBuffer->endPoint) return true;
+            float leftSample, rightSample;
+            if (stream->read(oscillator.indexPoint, gain, &leftSample, &rightSample))
+                oscillator.indexPoint += oscillator.multiplier * oscillator.increment;
+            *leftOutput++ += isFilterEnabled ? leftFilter.process(leftSample) : leftSample;
+            *rightOutput++ += isFilterEnabled ? rightFilter.process(rightSample) : rightSample;
+        }
+        stream->consumedTo(oscillator.indexPoint);
+        return false;
+    }
+
     bool SamplerVoice::getSamples(int sampleCount, float *leftOutput, float *rightOutput)
     {
+        if (stream && stream->source()) return getStreamedSamples(sampleCount, leftOutput, rightOutput);
+
         for (int i=0; i < sampleCount; i++)
         {
             float gain = tempGain * volumeRamper.getNextValue();

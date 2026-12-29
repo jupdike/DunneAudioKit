@@ -10,6 +10,7 @@
 
 #import "DSPBase.h"
 #include "DunneCore/Sampler/CoreSampler.h"
+#include "DunneCore/Sampler/SampleStream.h"
 #include "LinearParameterRamp.h"
 #include "AtomicDataPtr.h"
 
@@ -146,14 +147,56 @@ void akCoreSamplerLoadCachedCompressedFile(CoreSamplerRef pSampler, SampleFileDe
     pSampler->loadSharedSampleData(sdd, cached.data);
 }
 
+// Compressed files kept in RAM for streaming, shared across samplers like the cache above.
+static std::unordered_map<std::string, std::shared_ptr<const DunneCore::StreamSource>> sStreamCache;
+
+void akCoreSamplerLoadStreamedCompressedFile(CoreSamplerRef pSampler, SampleFileDescriptor *pSFD) {
+    const SampleDescriptor& sd = pSFD->sampleDescriptor;
+    std::shared_ptr<const DunneCore::StreamSource> source;
+    if (!sd.isLooping && sd.startPoint <= 0.0f) {
+        std::string key(pSFD->path);
+        {
+            std::lock_guard<std::mutex> lock(sSampleCacheMutex);
+            auto it = sStreamCache.find(key);
+            if (it != sStreamCache.end()) source = it->second;
+        }
+        if (!source) {
+            source = DunneCore::StreamSource::load(key);
+            std::lock_guard<std::mutex> lock(sSampleCacheMutex);
+            if (source) sStreamCache[key] = source;
+        }
+    }
+    if (!source) { // loops, start offsets, float or >16-bit files: decode up front instead
+        akCoreSamplerLoadCachedCompressedFile(pSampler, pSFD);
+        return;
+    }
+
+    SampleDataDescriptor sdd = {};
+    sdd.sampleDescriptor = sd;
+    sdd.sampleRate = source->sampleRate;
+    sdd.channelCount = source->channelCount;
+    sdd.sampleCount = source->sampleCount;
+    pSampler->loadStreamedSampleData(sdd, source);
+}
+
+uint32_t akSampleStreamUnderrunCount(void) {
+    return DunneCore::SampleStreamer::underrunCount.load();
+}
+
+void akSampleStreamSetOffline(bool offline) {
+    DunneCore::SampleStreamer::offline.store(offline);
+}
+
 void akSampleCacheClear(void) {
     std::lock_guard<std::mutex> lock(sSampleCacheMutex);
+    sStreamCache.clear();
     sSampleCache.clear();
 }
 
 void akSampleCacheRemove(const char *path) {
     std::lock_guard<std::mutex> lock(sSampleCacheMutex);
     sSampleCache.erase(std::string(path));
+    sStreamCache.erase(std::string(path));
 }
 
 void akCoreSamplerSetNoteFrequency(CoreSamplerRef pSampler, int noteNumber, float noteFrequency) {

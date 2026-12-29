@@ -6,6 +6,8 @@
 namespace DunneCore
 {
 
+    struct StreamSource;
+
     // SampleBuffer represents an array of sample data, which can be addressed with a real-valued
     // "index" via linear interpolation.
 
@@ -18,6 +20,9 @@ namespace DunneCore
         // under C++14) lets multiple SampleBuffers — and a path-keyed decode cache — reference
         // the SAME decoded array, so a sample loaded once is never copied or decoded again.
         std::shared_ptr<float> sampleHolder;
+        // Set instead of sampleHolder when the sample stays compressed and is decoded during
+        // playback; samples is then null, and voices read through a VoiceStream.
+        std::shared_ptr<const StreamSource> stream;
         float sampleRate;
         int channelCount;
         int sampleCount;
@@ -33,6 +38,8 @@ namespace DunneCore
         void init(float sampleRate, int channelCount, int sampleCount);
         // Reference an already-decoded, shared array WITHOUT copying it (used by the cache path).
         void setShared(std::shared_ptr<float> data, float sampleRate, int channelCount, int sampleCount);
+        // Play from compressed data through a VoiceStream.
+        void setStream(std::shared_ptr<const StreamSource> source);
         void deinit();
 
         void setData(unsigned index, float data);

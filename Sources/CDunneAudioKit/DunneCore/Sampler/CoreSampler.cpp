@@ -38,6 +38,9 @@ struct CoreSampler::InternalData {
     
     // tuning table
     float tuningTable[128];
+
+    // decodes streamed samples; created when the first one is loaded
+    std::unique_ptr<DunneCore::SampleStreamer> streamer;
 };
 
 CoreSampler::CoreSampler()
@@ -105,6 +108,9 @@ void CoreSampler::deinit()
 void CoreSampler::unloadAllSamples()
 {
     isKeyMapValid = false;
+    // stop the decoder thread before freeing the data it reads
+    for (int i=0; i < MAX_POLYPHONY; i++) data->voice[i].stream = nullptr;
+    data->streamer.reset();
     for (DunneCore::KeyMappedSampleBuffer *pBuf : data->sampleBufferList)
         delete pBuf;
     data->sampleBufferList.clear();
@@ -181,6 +187,18 @@ void CoreSampler::loadSharedSampleData(SampleDataDescriptor& sdd, std::shared_pt
 {
     DunneCore::KeyMappedSampleBuffer *pBuf = addMappedBuffer(data.get(), sdd);
     pBuf->setShared(shared, sdd.sampleRate, sdd.channelCount, sdd.sampleCount);
+    finishMappedBuffer(pBuf, sdd);
+}
+
+void CoreSampler::loadStreamedSampleData(SampleDataDescriptor& sdd, std::shared_ptr<const DunneCore::StreamSource> source)
+{
+    if (!data->streamer)
+    {
+        data->streamer.reset(new DunneCore::SampleStreamer(MAX_POLYPHONY));
+        for (int i=0; i < MAX_POLYPHONY; i++) data->voice[i].stream = data->streamer->voice(i);
+    }
+    DunneCore::KeyMappedSampleBuffer *pBuf = addMappedBuffer(data.get(), sdd);
+    pBuf->setStream(source);
     finishMappedBuffer(pBuf, sdd);
 }
 

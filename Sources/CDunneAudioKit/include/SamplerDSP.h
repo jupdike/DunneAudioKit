@@ -63,7 +63,14 @@ void akCoreSamplerLoadCompressedFile(CoreSamplerRef pSampler, SampleFileDescript
 /// Like akCoreSamplerLoadCompressedFile, but decodes each path only once and shares the decoded
 /// (planar) data across samplers via a path-keyed cache. Reuse skips the disk read and decode.
 void akCoreSamplerLoadCachedCompressedFile(CoreSamplerRef pSampler, SampleFileDescriptor *pSFD);
-/// Drop all cached decoded samples (frees those not still referenced by a live sampler).
+/// Keep the file compressed in RAM and decode it during playback, on a background thread. Falls
+/// back to akCoreSamplerLoadCachedCompressedFile for loops, start offsets, and float or >16-bit files.
+void akCoreSamplerLoadStreamedCompressedFile(CoreSamplerRef pSampler, SampleFileDescriptor *pSFD);
+/// How many times a streamed note ran out of decoded data (heard as a brief fade), since launch.
+uint32_t akSampleStreamUnderrunCount(void);
+/// Set true when rendering faster than realtime, so notes wait for the decoder.
+void akSampleStreamSetOffline(bool offline);
+/// Drop all cached samples (frees those not still referenced by a live sampler).
 void akSampleCacheClear(void);
 /// Drop one cached decoded sample by file path.
 void akSampleCacheRemove(const char *path);
